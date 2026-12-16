@@ -383,7 +383,7 @@ class MPC_class():
         # penalty for control change
         dU = U - U_last 
         # move penalty
-        move_penalty = sum(w_move_val*5e2 * dU**2) 
+        move_penalty = sum(w_move_val*1e0* dU**2) 
 
         # Solid product salt (mmol) at current stage
         salt = p.L_2_mass(X[p.idx_L], N0) - self.molar0_seeds
@@ -395,7 +395,7 @@ class MPC_class():
         J_contaminants =  X[p.idx_IPA_3DPPA] + X[p.idx_3MAP_np] # use zero as lower bounds, because states can be negative (for solver)
 
         # Total stage cost
-        J =  move_penalty - 1e2*yield_reward + J_contaminants + 1e2*sum(fmin(X,0)**2) # additional term to penalize negative states
+        J =  move_penalty - 1e-1*yield_reward + 1e-3*J_contaminants + 1e-1*sum(fmin(X,0)**2) # additional term to penalize negative states
 
         return J   
      
@@ -422,10 +422,10 @@ class MPC_class():
         eps = 1e-3  # Regularization constant to prevent log(0)
         
         # Log-transformed STY cost (replaces -10 * salt / (V_tot * p.t_end))
-        J_STY = - 1e3 * (log(salt + eps) - log(V_tot) - log(p.t_end))
+        J_STY = - 1 * (log(salt + eps) - log(V_tot) - log(p.t_end))
 
         # reduce second phases
-        J_contaminants = 1e2 *(Xk[p.idx_IPA_3DPPA] + Xk[p.idx_3MAP_np]) # use zero as lower bounds, because states can be negative (for solver)
+        J_contaminants = 5e-2 *(Xk[p.idx_IPA_3DPPA] + Xk[p.idx_3MAP_np]) # use zero as lower bounds, because states can be negative (for solver)
 
         return J_STY, J_contaminants    
        
@@ -513,7 +513,9 @@ class MPC_class():
         for k in range(self.N_hor-1):
 
            # evalualte costs
-           cost = self.Costs(Uk[:,k],Uk_last,Xk,N0,w_move_val)
+           w_step = w_move_val if k == 0 else 1
+           cost = self.Costs(Uk[:, k], Uk_last, Xk, N0, w_step)
+           #cost = self.Costs(Uk[:,k],Uk_last,Xk,N0,w_move_val)
            obj += cost
 
            # create new collocation state 
@@ -543,7 +545,7 @@ class MPC_class():
         J_STY,J_contaminants = self.Terminal_Costs(Xk,N0) 
 
         # divided terminal cost by number of iterations
-        obj = obj/(self.N_hor-1) 
+        obj = obj/(p.N_sample) 
 
         # add to objective
         obj +=  J_STY + J_contaminants 
@@ -587,7 +589,7 @@ class MPC_class():
         "ipopt.tol": 1e-5,
         "ipopt.max_iter": self.max_iter,
         "ipopt.print_level": 0,
-        "ipopt.acceptable_tol": 1e-5,
+        "ipopt.acceptable_tol": 1e-3,
         "ipopt.acceptable_obj_change_tol": 1e-5,
         "ipopt.constr_viol_tol": 1e-8,
         "ipopt.nlp_scaling_method": 'gradient-based',
@@ -595,6 +597,8 @@ class MPC_class():
         "ipopt.warm_start_init_point": "yes",
         "ipopt.warm_start_bound_push": 1e-6,
         "ipopt.warm_start_mult_bound_push": 1e-6,
+        "ipopt.mu_strategy": "adaptive",
+        "ipopt.acceptable_iter": 10,
         'grad_f': grad_f,
         'jac_g':jac_g,
         'hess_lag':hess_lag} 

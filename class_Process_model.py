@@ -823,5 +823,5 @@ class Crystallization():
 
         return X_int
 
-# Backward-compatibility alias &!
-crystallization = Crystallization  # &!
+# Backward-compatibility alias 
+crystallization = Crystallization  

@@ -350,7 +350,7 @@ class MHE_class():
 
          # order of polynomial
          n_coll = 3
-         solver,_ = self.Problem_setup(n_coll = n_coll)
+         solver = self.Problem_setup(n_coll = n_coll)
          args = self.constraints(n_coll,x_max = self.x_max)
 
       return x, Para, Obj, broken
@@ -405,6 +405,7 @@ class MHE_class():
 
       # measurement noise covariance elements
       R_vec = SX.sym('R',p.n_y) 
+      
       # measurement noise covariance matrix inverse
       R = diag(R_vec) 
 
@@ -451,7 +452,7 @@ class MHE_class():
       obj +=  e_y.T@R@e_y 
 
       # arrival cost
-      e_para = Para0 - Para # [log scale] 
+      e_para = 10.**Para0 - Para_rescaled # [resclaed] 
       obj += e_para.T@P_mat@e_para 
 
       # make the decision variable one column vector

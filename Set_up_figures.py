@@ -1007,9 +1007,10 @@ def annotate_axis_bars(axis, bar_groups_list):
         else:
             rects = item[0]
             for rb in rects:
-                val = rb.get_height()
-                should_go_up = (val >= 0) if not is_inverted else (val < 0)
-                annotations.append({'x': rb.get_x() + rb.get_width() / 2, 'y': val, 'text': f'{val:+.2f}%',
+                val_plot = rb.get_height()
+                val_label = getattr(rb, '_true_value', val_plot)
+                should_go_up = (val_plot >= 0) if not is_inverted else (val_plot < 0)
+                annotations.append({'x': rb.get_x() + rb.get_width() / 2, 'y': val_plot, 'text': f'{val_label:+.2f}%',
                                     'offset_y': 3 if should_go_up else -3,
                                     'va': 'bottom' if should_go_up else 'top',
                                     'should_go_up': should_go_up})
@@ -1093,7 +1094,7 @@ def _compute_benchmark_metrics(N0_val, molar0_seeds_val, p, t, results_MPC, resu
     return metrics
 
 
-def plot_bar_difference_to_benchmark(N0, p, t, molar0_seeds, results_MPC, results_MHE_MPC_PL, results_MPC_benchmark, save_name=None):
+def plot_bar_difference_to_benchmark(N0, p, t, molar0_seeds, results_MPC, results_MHE_MPC_PL, results_MPC_benchmark, save_name=None, right_cap=500.0):
     """Plot percentage differences in STY, product salt, and final excess contaminants vs. benchmark. """ 
     set_plot_style()
     N0_val = N0.item() if hasattr(N0, 'item') else N0
@@ -1118,13 +1119,69 @@ def plot_bar_difference_to_benchmark(N0, p, t, molar0_seeds, results_MPC, result
     ax1.axhline(0, color='black', linestyle='-', linewidth=1.2)
 
     ax1_twin = ax1.twinx()
-    r3_d = [ax1_twin.bar(x[i] + 0.5 * width, m['diff_exc_donor_mpc'][i], width, color='C0', alpha=0.5, hatch='//', edgecolor='C0')[0] for i in range(n_sets)]
-    r3_k = [ax1_twin.bar(x[i] + 2.5 * width, m['diff_exc_ketone_mpc'][i], width, color='C0', alpha=0.8, hatch='\\\\', edgecolor='C0')[0] for i in range(n_sets)]
-    r4_d = [ax1_twin.bar(x[i] + 1.5 * width, m['diff_exc_donor_mhe'][i], width, color='g', alpha=0.5, hatch='//', edgecolor='g')[0] for i in range(n_sets)]
-    r4_k = [ax1_twin.bar(x[i] + 3.5 * width, m['diff_exc_ketone_mhe'][i], width, color='g', alpha=0.8, hatch='\\\\', edgecolor='g')[0] for i in range(n_sets)]
+
+    def _plot_capped_bar(x_pos, val, **kwargs):
+        h_plot = min(val, right_cap) if right_cap is not None else val
+        bar = ax1_twin.bar(x_pos, h_plot, width, **kwargs)[0]
+        bar._true_value = val
+        bar._is_capped = (right_cap is not None) and (val > right_cap)
+        return bar
+
+    r3_d = [_plot_capped_bar(x[i] + 0.5 * width, m['diff_exc_donor_mpc'][i], color='C0', alpha=0.5, hatch='//', edgecolor='C0') for i in range(n_sets)]
+    r3_k = [_plot_capped_bar(x[i] + 2.5 * width, m['diff_exc_ketone_mpc'][i], color='C0', alpha=0.8, hatch='\\\\', edgecolor='C0') for i in range(n_sets)]
+    r4_d = [_plot_capped_bar(x[i] + 1.5 * width, m['diff_exc_donor_mhe'][i], color='g', alpha=0.5, hatch='//', edgecolor='g') for i in range(n_sets)]
+    r4_k = [_plot_capped_bar(x[i] + 3.5 * width, m['diff_exc_ketone_mhe'][i], color='g', alpha=0.8, hatch='\\\\', edgecolor='g') for i in range(n_sets)]
     ax1_twin.set_ylabel('Final Excess Difference (%)', color='black', fontsize=11)
 
     align_subplot_zeros(ax1, ax1_twin)
+    # Place y=0 in the upper half (58% below 0, 42% above 0) to emphasize bars pointing down,
+    # using piecewise-linear scaling on both axes while keeping y=0 aligned.
+    f_bot = 0.58
+    r_top_to_bot = (1.0 - f_bot) / f_bot
+
+    yl_bot_target = -8.0
+    yl_top_target = 14.0
+    k_pos_left = (r_top_to_bot * (-yl_bot_target)) / yl_top_target
+    ax1.set_yscale(
+        'function',
+        functions=(
+            lambda y: np.where(y > 0, y * k_pos_left, y),
+            lambda z: np.where(z > 0, z / k_pos_left, z),
+        ),
+    )
+    ax1.set_ylim(yl_bot_target, yl_top_target)
+    ax1.set_yticks([-8, -6, -4, -2, 0, 5, 10])
+
+    yr_bot = max(right_cap * 1.42, ax1_twin.get_ylim()[0]) if right_cap is not None else ax1_twin.get_ylim()[0]
+    yr_top_target = -100.0
+    k_neg_right = (r_top_to_bot * yr_bot) / (-yr_top_target)
+    ax1_twin.set_yscale(
+        'function',
+        functions=(
+            lambda y: np.where(y < 0, y * k_neg_right, y),
+            lambda z: np.where(z < 0, z / k_neg_right, z),
+        ),
+    )
+    ax1_twin.set_ylim(yr_bot, yr_top_target)
+    ax1_twin.set_yticks([-100, -50, 0, 200, 400, 600])
+
+    if right_cap is not None and any(getattr(b, '_is_capped', False) for b in r3_d + r3_k + r4_d + r4_k):
+        # Draw diagonal break marks (//) across truncated bars
+        dy = 0.025 * yr_bot
+        gap = 0.022 * yr_bot
+        for bar in r3_d + r3_k + r4_d + r4_k:
+            if getattr(bar, '_is_capped', False):
+                x0 = bar.get_x() - 0.015
+                x1 = bar.get_x() + bar.get_width() + 0.015
+                y_mid = right_cap * 0.88
+                ax1_twin.fill(
+                    [x0, x1, x1, x0],
+                    [y_mid - dy - gap, y_mid + dy - gap, y_mid + dy + gap, y_mid - dy + gap],
+                    color='white', edgecolor='none', zorder=5
+                )
+                ax1_twin.plot([x0, x1], [y_mid - dy - gap, y_mid + dy - gap], color='black', linewidth=1.1, zorder=6)
+                ax1_twin.plot([x0, x1], [y_mid - dy + gap, y_mid + dy + gap], color='black', linewidth=1.1, zorder=6)
+
     annotate_axis_bars(ax1, [(rects1,), (rects2,), (rects5,), (rects6,)])
     annotate_axis_bars(ax1_twin, [(r3_d,), (r4_d,), (r3_k,), (r4_k,)])
 

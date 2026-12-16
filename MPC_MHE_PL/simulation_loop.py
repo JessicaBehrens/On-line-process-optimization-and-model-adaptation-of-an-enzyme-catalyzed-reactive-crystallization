@@ -17,7 +17,7 @@ from class_MHE import MHE_class
 from class_MPC import MPC_class  
 
 
-def run_simulation(initial_para_log,N_MPC,N_MHE,P,use_MHE=0, use_PL=0):
+def run_simulation(initial_para_log,N_MPC,N_MHE,P,use_MHE=0, use_PL=0, fix_para = False):
     """
     Description: Executes closed-loop control simulation with optional MHE and Profile Likelihood.
     #----------------------------------------------------------------------------------------------------------------------------------------------------- 
@@ -28,6 +28,7 @@ def run_simulation(initial_para_log,N_MPC,N_MHE,P,use_MHE=0, use_PL=0):
        - P: Prior arrival cost covariance/weighting matrix for parameters
        - use_MHE: Binary flag to enable Moving Horizon Estimation (1: on, 0: off) 
        - use_PL: Binary flag to enable Profile Likelihood calculation within MHE (1: on, 0: off)
+       - fix_para: Binary flag to enable parameter estimaiton by MHE (True: parameters fixed / estimation off, Flase: parameter estimation on)
     Outputs: 
        - Y_measurements: Measured process outputs 
        - U_applied: Control inputs 
@@ -89,7 +90,7 @@ def run_simulation(initial_para_log,N_MPC,N_MHE,P,use_MHE=0, use_PL=0):
     N_MPC_i = N_MPC
 
     # get MPC problem
-    MPC = MPC_class(Collocation=Collocation,Model = p,x_max = x_max,n_coll=n_coll,N_hor=N_MPC_i,F = F_RHS,F_int=F_int,X_lb = X_lb,c_in=c_in,max_iter=200)
+    MPC = MPC_class(Collocation=Collocation,Model = p,x_max = x_max,n_coll=n_coll,N_hor=N_MPC_i,F = F_RHS,F_int=F_int,X_lb = X_lb,c_in=c_in,max_iter=500)
 
     # initial control estimate
     u0_mat = np.repeat(u0[:, None], N_MPC_i - 1, 1)
@@ -107,6 +108,9 @@ def run_simulation(initial_para_log,N_MPC,N_MHE,P,use_MHE=0, use_PL=0):
     # variables for MPC solver fallback
     u_MPC_last = None
     k_last_success = -1
+
+    lb_p = initial_para_log.squeeze() if fix_para else lb_para
+    ub_p = initial_para_log.squeeze() if fix_para else ub_para
 
     for k in range(p.N_sample+1):
 
@@ -134,7 +138,7 @@ def run_simulation(initial_para_log,N_MPC,N_MHE,P,use_MHE=0, use_PL=0):
                 if k<=N_MHE: # fill up estimation window when not enough measurements are available 
                     N_MHE_i = k+1 # estimation horizon
                     # get MHE problem
-                    MHE = MHE_class(Collocation=Collocation,Model = p,x_max = x_max,n_coll=n_coll,N_hor=N_MHE_i,F =F_RHS,F_int=F_int,X_lb = X_lb,c_in=c_in,lb_para=lb_para, ub_para=ub_para) 
+                    MHE = MHE_class(Collocation=Collocation,Model = p,x_max = x_max,n_coll=n_coll,N_hor=N_MHE_i,F =F_RHS,F_int=F_int,X_lb = X_lb,c_in=c_in,lb_para=lb_p, ub_para=ub_p) 
                     # index of estimation horizon
                     idx_th_MHE = np.arange(k+1) 
                 else:
@@ -187,6 +191,11 @@ def run_simulation(initial_para_log,N_MPC,N_MHE,P,use_MHE=0, use_PL=0):
 
                 # get optimal values
                 para_pred = 10**para_opt.squeeze() # optimal parameter
+
+                if fix_para: # use the initially given parameter for future computations
+                    para_opt = initial_para_log.reshape(-1, 1)
+                    para_pred = 10**initial_para_log.squeeze()
+
                 Obj_opt_tk[k] = Obj_opt # optimal objective
                 
                 # save next point in trajectory
@@ -199,7 +208,10 @@ def run_simulation(initial_para_log,N_MPC,N_MHE,P,use_MHE=0, use_PL=0):
                 Broken_MHE_tk[k] = broken_n[idx_opt_val]
 
                 if use_PL:
+                    
+                    rng_state = np.random.get_state()  # isolate PL from global RNG
                     t_pl_start = time.perf_counter()
+
                     for idx_not_opt in range(p.n_p): # run over number of parameters 
                         # get PL problem
                         PL = PL_class(Collocation=Collocation,Model = p,x_max = x_max,n_coll=n_coll,N_hor=N_MHE_i,F_int =F_int,F =F_RHS,X_lb = X_lb,c_in=c_in,idx_not_opt=[idx_not_opt],lb_para=lb_para, ub_para=ub_para) 
@@ -259,6 +271,7 @@ def run_simulation(initial_para_log,N_MPC,N_MHE,P,use_MHE=0, use_PL=0):
                             # save if optimization broke
                             Broken_PL_tk[idx_not_opt, k, j] = broken_n_PL[idx_opt_multi]
                     t_matrix[k, 2] = time.perf_counter() - t_pl_start
+                    np.random.set_state(rng_state)  # restore RNG state for MHE/MPC
         ################################################################################# MPC ############################################################################################
         ##################################################################################################################################################################################
         
@@ -273,7 +286,7 @@ def run_simulation(initial_para_log,N_MPC,N_MHE,P,use_MHE=0, use_PL=0):
             shrink = 1 
 
             # get MPC problem
-            MPC = MPC_class(Collocation=Collocation,Model = p,x_max = x_max,n_coll=n_coll,N_hor=N_MPC_i,F = F_RHS,F_int=F_int,X_lb = X_lb,c_in=c_in,max_iter=200)
+            MPC = MPC_class(Collocation=Collocation,Model = p,x_max = x_max,n_coll=n_coll,N_hor=N_MPC_i,F = F_RHS,F_int=F_int,X_lb = X_lb,c_in=c_in,max_iter=500)
 
         #---------------------------------------------------------------- run MPC ---------------------------------------------------------------------------------------------------
         # estimated initial condition
@@ -285,7 +298,7 @@ def run_simulation(initial_para_log,N_MPC,N_MHE,P,use_MHE=0, use_PL=0):
             if use_MHE:
                 x_est_tk_MPC =  np.maximum(x_MHE[:, -1].copy(), 0) # use MHE filtered state as initial condition (already in state space L3)
             else:
-                x_est_tk_MPC  = Y_measurements[:,k].copy() # use measurement as initial condition 
+                x_est_tk_MPC = np.maximum(Y_measurements[:, k].copy(), 0) # use measurement as initial condition 
                 #x_est_tk_MPC[p.idx_L] = p.mass_2_L(x_est_tk_MPC[p.idx_L], N0) # convert back to state space (L3)
 
             weight = np.array([1]) # weight to use control change in objective 
